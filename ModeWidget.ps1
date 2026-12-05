@@ -895,7 +895,8 @@ $f.Size = New-Object System.Drawing.Size($PW, $PH)
 $f.StartPosition = 'Manual'
 $f.TopMost = $false
 $f.KeyPreview = $true
-$f.Text = '性能模式'
+$f.Text = '性能模式'
+$f.ShowInTaskbar = $false
 $sa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 if ($CfgX -ge 0 -and $CfgY -ge 0 -and $CfgX -lt ($sa.Right - 80) -and $CfgY -lt ($sa.Bottom - 60)) {
   $f.Location = New-Object System.Drawing.Point($CfgX, $CfgY)
@@ -1104,9 +1105,15 @@ $f.Add_MouseUp({
   }
 })
 
-$f.Add_FormClosing({
-  param($s, $e)
-  Save-PanelCfg $f.Width $f.Height $f.Location.X $f.Location.Y
+$f.Add_FormClosing({
+  param($s, $e)
+  Save-PanelCfg $f.Width $f.Height $f.Location.X $f.Location.Y
+  if (-not $script:realExit) {
+    $e.Cancel = $true
+    $f.Hide()
+  } else {
+    try { $notify.Visible = $false; $notify.Dispose() } catch { }
+  }
 })
 $f.Add_KeyDown({
   param($s, $e)
@@ -1145,4 +1152,61 @@ $f.Add_Shown({
   } catch { }
 })
 
-[void]$f.ShowDialog()
+# ---------------- 托盘图标 ----------------
+$script:realExit = $false
+
+function New-TrayIcon {
+  # 32x32 图标：深色圆角底 + 三个点（第一个用强调色），和面板视觉一致
+  $bmp = New-Object System.Drawing.Bitmap 32, 32
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.SmoothingMode = 'AntiAlias'
+  $g.Clear([System.Drawing.Color]::Transparent)
+
+  $acc = Get-SetColor $SET.ACC 255
+  $bgPath = New-RoundPath 32 32 8
+  $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(235, 26, 28, 34))), $bgPath)
+  $g.DrawPath((New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(170, $acc.R, $acc.G, $acc.B)), 1.4), $bgPath)
+  $g.FillEllipse((New-Object System.Drawing.SolidBrush $acc), 6, 13, 6, 6)
+  $g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(215, 255, 255, 255))), 13, 13, 6, 6)
+  $g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(150, 255, 255, 255))), 20, 13, 6, 6)
+  $g.Dispose()
+
+  $hicon = $bmp.GetHicon()
+  $ico = [System.Drawing.Icon]::FromHandle($hicon)
+  return @{ Icon = $ico; Bitmap = $bmp; Handle = $hicon }
+}
+
+$trayData = New-TrayIcon
+$notify = New-Object System.Windows.Forms.NotifyIcon
+$notify.Icon = $trayData.Icon
+$notify.Text = '机械革命 性能模式'
+$notify.Visible = $true
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$menu.Items.Add('显示 / 隐藏面板', $null, {
+  if ($f.Visible) { $f.Hide() } else { $f.Show(); try { [Native]::ToDesktopLayer($f.Handle) } catch { } }
+}) | Out-Null
+$menu.Items.Add('设置…', $null, {
+  if (-not $f.Visible) { $f.Show() }
+  Show-Settings
+}) | Out-Null
+[void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$menu.Items.Add('退出', $null, {
+  $script:realExit = $true
+  try { $notify.Visible = $false } catch { }
+  try { [System.Windows.Forms.Application]::Exit() } catch { }
+  $f.Close()
+}) | Out-Null
+$notify.ContextMenuStrip = $menu
+$notify.Add_MouseClick({
+  param($s, $e)
+  if ($e.Button -eq 'Left') {
+    if ($f.Visible) { $f.Hide() } else { $f.Show(); try { [Native]::ToDesktopLayer($f.Handle) } catch { } }
+  }
+})
+
+
+[void]$f.ShowDialog()
+
+# 退出时清理托盘
+try { $notify.Visible = $false; $notify.Dispose() } catch { }
